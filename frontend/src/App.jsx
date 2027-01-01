@@ -21,6 +21,7 @@ import TeacherAnalyticsPage from "./pages/TeacherAnalyticsPage";
 import TeacherReportsPage from "./pages/TeacherReportsPage";
 import { InSemEvaluationResultPage, InSemExaminationPage } from "./pages/InSemExaminationPage";
 import { EndSemEvaluationResultPage, EndSemExaminationPage } from "./pages/EndSemExaminationPage";
+import SystemStatusPage from "./pages/SystemStatusPage";
 
 class ErrorBoundary extends React.Component {
   constructor(props) {
@@ -158,12 +159,7 @@ function App() {
           <Route path="endsem/evaluations/:evaluationId" element={<EndSemEvaluationResultPage />} />
           <Route
             path="settings"
-            element={
-              <PlaceholderPage
-                title="Teacher Portal Settings"
-                description="Manage course preferences, evaluation thresholds, and account details."
-              />
-            }
+            element={<SystemStatusPage />}
           />
         </Route>
 

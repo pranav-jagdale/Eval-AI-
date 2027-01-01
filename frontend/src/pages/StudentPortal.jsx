@@ -4,7 +4,9 @@ import { AlertTriangle, ArrowLeft, Bell, BookOpen, CheckCircle2, ChevronRight, D
 import { createdAssessments, demoAssignment, getActiveStudentAssignmentId, getAssignmentById, getEvaluationStatus, getPersistedPdfUrl, getQuestionPaperPdf, getStudentAssignment, getStudentNotifications, getSubmissionByEvaluationId, getSubmissionById, getSubmissionStatusLabel, isAssignmentAssessment, isAssignmentPastDueDate, isResultsPublished, isStudentTargeted, markNotificationRead, submitAssignment } from "../data/workflowData";
 import { getInSemExam, getInSemStudentNotifications, getInSemStudentResult, getInSemStudentStatus, getInSemSubmissionByEvaluationId, getInSemSubmissionById, getInSemSubmissionByStudent, isInSemResultsPublished, markInSemNotificationRead } from "../data/inSemData";
 import { getEndSemExam, getEndSemStudentNotifications, getEndSemStudentResult, getEndSemStudentStatus, getEndSemSubmissionByEvaluationId, getEndSemSubmissionById, getEndSemSubmissionByStudent, isEndSemResultsPublished, markEndSemNotificationRead } from "../data/endSemData";
-import { DEMO_STUDENT_PASSWORD, getCurrentStudent, getStudentSubmission, loginStudent, logoutStudent, students } from "../auth/studentAuth";
+import { DEMO_STUDENT_PASSWORD, getCurrentStudent, getStudentSubmission, loginStudentAsync, logoutStudent, students } from "../auth/studentAuth";
+import { apiRequest, getAuthToken } from "../api/client";
+import { hydrateFromBackend, useBackendSync } from "../api/syncService";
 import { StatusBadge } from "../components/WorkflowUI";
 import "./StudentPortal.css";
 
@@ -12,6 +14,7 @@ function StudentShell({ student, submission, children }) {
   const [showNotifications, setShowNotifications] = useState(false);
   const navigate = useNavigate();
   const location = useLocation();
+  useBackendSync();
   const studentName = student?.name || "Student";
   const initials = studentName.split(" ").map((n) => n[0]).join("").slice(0, 2).toUpperCase() || "ST";
   const notifications = student?.id ? (getStudentNotifications(student.id, student) || []) : [];
@@ -22,6 +25,11 @@ function StudentShell({ student, submission, children }) {
 
   const handleNotificationClick = (notification) => {
     if (!notification) return;
+    if (getAuthToken() && notification.backendSynced) {
+      apiRequest(`/api/notifications/${encodeURIComponent(notification.id)}/read`, { method: "POST" })
+        .then(() => hydrateFromBackend())
+        .catch(() => {});
+    }
     if (notification.type === "assignment_published" || (!notification.evaluationId && notification.assignmentId)) {
       markNotificationRead(notification.id);
       setShowNotifications(false);
@@ -93,21 +101,19 @@ export function StudentLogin() {
   const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
 
-  const handleSubmit = (event) => {
+  const handleSubmit = async (event) => {
     event.preventDefault();
     if (loading) return;
     setError("");
     setLoading(true);
-    // Simulate a short authentication delay for the loading state.
-    setTimeout(() => {
-      const student = loginStudent(roll, password);
-      if (!student) {
-        setLoading(false);
-        setError("Invalid roll number or password. Please try again.");
-        return;
-      }
-      navigate("/student/dashboard", { replace: true });
-    }, 450);
+    const res = await loginStudentAsync(roll, password);
+    if (!res.success) {
+      setLoading(false);
+      setError(res.error || "Invalid roll number or password. Please try again.");
+      return;
+    }
+    await hydrateFromBackend();
+    navigate("/student/dashboard", { replace: true });
   };
 
   return <div className="student-login"><div className="student-login-aside"><Link to="/" className="student-back"><ArrowLeft size={15}/> Back to Home</Link><div><span className="student-login-tag"><GraduationCap size={14}/> EVALAI STUDENT PORTAL</span><h1>Stay informed.<br/><em>Learn with clarity.</em></h1><p>Track assignment progress, access released evaluation feedback, and understand your academic performance.</p><ul><li><CheckCircle2 size={16}/> View assessment outcomes</li><li><CheckCircle2 size={16}/> Understand approved feedback</li><li><CheckCircle2 size={16}/> Track academic progress</li></ul></div><small>EvalAI Academic Assessment Platform · Student Access</small></div><section className="student-login-main"><div className="student-login-card"><div className="student-login-icon"><GraduationCap size={24}/></div><h2>Student Login</h2><p>Sign in with your roll number to access your assignments and results.</p><div className="student-demo"><Lock size={15}/><span><b>Demo Access Enabled</b> · Password: {DEMO_STUDENT_PASSWORD}</span></div><form onSubmit={handleSubmit}><label>Student Roll Number / Student ID<input type="text" placeholder="e.g. ET202-041" value={roll} onChange={(event)=>setRoll(event.target.value)} autoComplete="username" required/></label><label>Password<div className="student-password"><input type={show?"text":"password"} placeholder="Enter your password" value={password} onChange={(event)=>setPassword(event.target.value)} autoComplete="current-password" required/><button type="button" onClick={()=>setShow(!show)} aria-label="Toggle password visibility">{show?<EyeOff size={17}/>:<Eye size={17}/>}</button></div></label>{error && <p className="student-login-error" role="alert">{error}</p>}<button className="student-login-btn" disabled={loading}>{loading ? "Signing in…" : "Sign In to Student Portal"}</button></form><small className="student-login-note">Demo students: {students.map((s)=>s.name).join(" · ")}</small></div></section></div>;
@@ -311,9 +317,37 @@ export function StudentAssignmentDetail() {
     setShowConfirm(true);
   };
 
-  const confirmSubmit = () => {
+  const confirmSubmit = async () => {
     setShowConfirm(false);
     setSubmitState("submitting");
+
+    if (getAuthToken()) {
+      try {
+        const form = new FormData();
+        form.append("assessmentId", assignmentId);
+        form.append("file", selectedFile);
+        const res = await apiRequest("/api/submissions/upload", {
+          method: "POST",
+          body: form,
+        });
+        await hydrateFromBackend();
+        const sub = res.submission;
+        setSubmissionResult({
+          submission: {
+            ...sub,
+            fileName: sub?.answerPdf?.name || selectedFile.name,
+            submissionDate: sub?.submittedAt ? new Date(sub.submittedAt).toLocaleString() : new Date().toLocaleString(),
+            file: sub?.answerPdf?.name || selectedFile.name,
+          },
+        });
+        setSubmitState("success");
+        return;
+      } catch (err) {
+        setFileError(err.message || "Failed to upload submission to the server.");
+        setSubmitState("idle");
+        return;
+      }
+    }
 
     const reader = new FileReader();
     reader.onload = () => {

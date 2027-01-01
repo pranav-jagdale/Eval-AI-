@@ -1,10 +1,10 @@
 export const teacherProfile = {
-  name: "Professor123",
+  name: "Prof. Meera Deshpande",
   role: "Teacher · ENTC Engineering",
-  department: "ENTC Engineering",
-  institution: "State Engineering College",
-  avatar: "P",
-  email: "professor123@college.edu",
+  department: "Electronics & Telecommunication",
+  institution: "EvalAI Engineering Institute",
+  avatar: "M",
+  email: "teacher@college.edu",
 };
 
 export const dashboardStats = [

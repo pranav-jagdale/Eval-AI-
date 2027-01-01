@@ -22,6 +22,8 @@ import {
 } from "lucide-react";
 import { getPersistedPdfUrl, publishAssignmentAndNotifyStudents, registerCreatedAssessment } from "../data/workflowData";
 import { getCurrentTeacher } from "../auth/teacherAuth";
+import { apiRequest, getAuthToken, uploadPdfToBackend } from "../api/client";
+import { hydrateFromBackend } from "../api/syncService";
 import "./CreateAssignmentPage.css";
 
 const initialCriteria = [
@@ -369,7 +371,7 @@ function CreateAssignmentPage() {
     }, 900);
   };
 
-  const handlePublish = () => {
+    const handlePublish = async () => {
     const currentTeacher = getCurrentTeacher();
     const teacherId = currentTeacher?.teacherId || currentTeacher?.id || currentTeacher?.email || "teacher-123";
 
@@ -433,7 +435,60 @@ function CreateAssignmentPage() {
     const br = form.branch.trim();
     const div = form.division.trim();
 
-    // Register & Publish assessment into active client data store and notify students
+    if (getAuthToken()) {
+      try {
+        setIsGenerating(true);
+        setValidationMessage("");
+
+        let qpFileId = assignmentPdf.id || null;
+        if (!qpFileId && assignmentPdf.rawFile) {
+          const uploadedQp = await uploadPdfToBackend(assignmentPdf.rawFile, "question_paper");
+          qpFileId = uploadedQp.id;
+        }
+        let refFileId = referenceAnswerPdf.id || null;
+        if (!refFileId && referenceAnswerPdf.rawFile) {
+          const uploadedRef = await uploadPdfToBackend(referenceAnswerPdf.rawFile, "reference_answer");
+          refFileId = uploadedRef.id;
+        }
+
+        await apiRequest("/api/assessments", {
+          method: "POST",
+          body: JSON.stringify({
+            assessmentCategory: form.assessmentCategory || "assignment",
+            title: form.title.trim(),
+            subjectName: subName,
+            courseCode: cCode,
+            branch: br,
+            division: div,
+            academicYear: form.academicYear,
+            assignmentType: form.assignmentType,
+            totalMarks: parsedTotalMarks,
+            dueDate: form.dueDate,
+            dueTime: form.dueTime,
+            description: form.description.trim(),
+            rubric: criteria,
+            aiEnabled,
+            features,
+            referenceAnswer: form.referenceAnswer || "",
+            questionPaperFileId: qpFileId,
+            referenceAnswerFileId: refFileId,
+            publish: true,
+          }),
+        });
+
+        await hydrateFromBackend();
+        setIsGenerating(false);
+        setValidationMessage("");
+        setShowPublished(true);
+        return;
+      } catch (err) {
+        setIsGenerating(false);
+        setValidationMessage(err.message || "Failed to publish assignment to server.");
+        return;
+      }
+    }
+
+    // Fallback for offline/non-authenticated legacy mode
     publishAssignmentAndNotifyStudents({
       ...form,
       title: form.title.trim(),

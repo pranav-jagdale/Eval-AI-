@@ -14,7 +14,8 @@ import {
   AlertCircle,
   Loader2
 } from "lucide-react";
-import { loginTeacher, DEMO_TEACHER_EMAIL, DEMO_TEACHER_PASSWORD } from "../auth/teacherAuth";
+import { loginTeacherAsync, DEMO_TEACHER_EMAIL, DEMO_TEACHER_PASSWORD } from "../auth/teacherAuth";
+import { hydrateFromBackend } from "../api/syncService";
 import "./TeacherLogin.css";
 
 function TeacherLogin() {
@@ -25,21 +26,20 @@ function TeacherLogin() {
   const [errorMsg, setErrorMsg] = useState("");
   const navigate = useNavigate();
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     setErrorMsg("");
     setLoading(true);
 
-    setTimeout(() => {
-      const res = loginTeacher(email, password);
-      if (res.success) {
-        setLoading(false);
-        navigate("/teacher/dashboard");
-      } else {
-        setLoading(false);
-        setErrorMsg(res.error || "Authentication failed. Please check credentials.");
-      }
-    }, 400);
+    const res = await loginTeacherAsync(email, password);
+    if (res.success) {
+      await hydrateFromBackend();
+      setLoading(false);
+      navigate("/teacher/dashboard");
+    } else {
+      setLoading(false);
+      setErrorMsg(res.error || "Authentication failed. Please check credentials.");
+    }
   };
 
   return (

@@ -19,7 +19,9 @@ import {
   X
 } from "lucide-react";
 import { teacherProfile } from "../data/mockData";
-import { logoutTeacher } from "../auth/teacherAuth";
+import { workflowSubmissions } from "../data/workflowData";
+import { getCurrentTeacher, logoutTeacher } from "../auth/teacherAuth";
+import { useBackendSync } from "../api/syncService";
 import "./TeacherLayout.css";
 
 function TeacherLayout() {
@@ -28,6 +30,15 @@ function TeacherLayout() {
   const [searchQuery, setSearchQuery] = useState("");
   const location = useLocation();
   const navigate = useNavigate();
+  useBackendSync();
+
+  const activeTeacher = getCurrentTeacher();
+  const displayName = activeTeacher?.name || teacherProfile.name;
+  const displayDept = activeTeacher?.department || teacherProfile.department;
+  const displayAvatar = displayName.replace(/^Prof\.\s*/i, "").charAt(0).toUpperCase() || "T";
+  const pendingSubmissionCount = (workflowSubmissions || []).filter(
+    (s) => s && (s.status === "Submitted" || s.status === "Under Evaluation")
+  ).length;
 
   const navItems = [
     {
@@ -44,7 +55,7 @@ function TeacherLayout() {
       label: "Submissions",
       path: "/teacher/submissions",
       icon: FileCheck2,
-      badge: "24",
+      badge: pendingSubmissionCount > 0 ? String(pendingSubmissionCount) : undefined,
     },
     {
       label: "AI Evaluation",
@@ -79,6 +90,7 @@ function TeacherLayout() {
   ];
 
   const handleLogout = () => {
+    logoutTeacher();
     navigate("/teacher/login");
   };
 
@@ -154,11 +166,11 @@ function TeacherLayout() {
         {/* SIDEBAR FOOTER / PROFILE */}
         <div className="sidebar-footer">
           <div className="profile-card">
-            <div className="profile-avatar">{teacherProfile.avatar}</div>
+            <div className="profile-avatar">{displayAvatar}</div>
             {!collapsed && (
               <div className="profile-info">
-                <span className="profile-name">{teacherProfile.name}</span>
-                <span className="profile-role">{teacherProfile.department}</span>
+                <span className="profile-name">{displayName}</span>
+                <span className="profile-role">{displayDept}</span>
               </div>
             )}
           </div>
@@ -214,9 +226,9 @@ function TeacherLayout() {
             </button>
 
             <div className="header-profile">
-              <div className="header-avatar">{teacherProfile.avatar}</div>
+              <div className="header-avatar">{displayAvatar}</div>
               <div className="header-user-info desktop-only">
-                <div className="user-name">{teacherProfile.name}</div>
+                <div className="user-name">{displayName}</div>
                 <div className="user-role">Teacher</div>
               </div>
             </div>

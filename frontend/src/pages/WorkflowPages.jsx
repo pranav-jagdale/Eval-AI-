@@ -8,6 +8,8 @@ import { teacherProfile } from "../data/mockData";
 import { students } from "../auth/studentAuth";
 import { getInSemExam, getInSemSubmissions, startInSemEvaluation } from "../data/inSemData";
 import { getEndSemExam, getEndSemSubmissions, startEndSemEvaluation } from "../data/endSemData";
+import { apiRequest, getAuthToken } from "../api/client";
+import { hydrateFromBackend } from "../api/syncService";
 import { FilePill, PageHeader, PaperPreview, StatusBadge, Toast } from "../components/WorkflowUI";
 import "./WorkflowPages.css";
 
@@ -267,7 +269,20 @@ export function SubmissionsPage() {
     return <button className="text-action" onClick={() => navigate(`/teacher/evaluate/${item.id}`)}>Start AI Evaluation<ChevronRight size={14}/></button>;
   };
 
-  const handlePublish = () => {
+  const handlePublish = async () => {
+    if (getAuthToken() && selectedAsgId) {
+      try {
+        const res = await apiRequest(`/api/evaluations/assessments/${encodeURIComponent(selectedAsgId)}/publish-results`, {
+          method: "POST",
+        });
+        await hydrateFromBackend();
+        setPublishToast(`Results published for ${res.publishedCount} student(s). Notifications sent.`);
+      } catch (err) {
+        setPublishToast(err.message || "Failed to publish results.");
+      }
+      setShowPublishModal(false);
+      return;
+    }
     const result = publishResults(selectedAsgId);
     if (result.alreadyPublished) {
       setPublishToast("Results already published. Students have already been notified.");
@@ -724,7 +739,26 @@ export function EvaluationPage() {
     if (!submission) return undefined;
     if (!running) return undefined;
     if (stage >= 5) {
-      const finish = setTimeout(() => {
+      const finish = setTimeout(async () => {
+        if (assessmentType === "assignment" && getAuthToken()) {
+          try {
+            const res = await apiRequest(`/api/evaluations/${encodeURIComponent(submission.id)}/evaluate`, {
+              method: "POST",
+              body: JSON.stringify({ difficulty, force: isReEvaluation }),
+            });
+            await hydrateFromBackend();
+            setDone(true);
+            setRunning(false);
+            const evalId = res?.submission?.evaluationId || submission.evaluationId;
+            navigate(`/teacher/evaluations/${evalId}`);
+            return;
+          } catch (err) {
+            setRunning(false);
+            setStartError(err.message || "AI evaluation could not be completed. Please try again.");
+            setDone(false);
+            return;
+          }
+        }
         setDone(true);
         setRunning(false);
         const result = assessmentType === "assignment"
@@ -908,11 +942,33 @@ function EvaluationResultPageInner() {
     setToast(`AI Evaluation completed for ${difficultyConfig[diffKey]?.label || diffKey} mode.`);
   };
 
-  const handleReevaluate = () => {
+  const handleReevaluate = async () => {
     setIsEvaluating(true);
     setReviewError("");
+    const targetDiff = reevalDifficulty || selectedDifficulty;
+    if (getAuthToken()) {
+      try {
+        const res = await apiRequest(`/api/evaluations/${encodeURIComponent(submission.id)}/evaluate`, {
+          method: "POST",
+          body: JSON.stringify({ difficulty: targetDiff, force: true }),
+        });
+        await hydrateFromBackend();
+        setIsEvaluating(false);
+        setShowReevaluate(false);
+        setSelectedDifficulty(targetDiff);
+        if (res?.evaluation?.score !== undefined) {
+          setMarks(res.evaluation.score);
+        }
+        const engineTag = res?.evaluation?.engine === "gemini" ? `Gemini (${res.evaluation.model})` : "Rule-based fallback";
+        setToast(`Evaluation recalculated (${difficultyConfig[targetDiff]?.label || targetDiff} · ${engineTag}).`);
+      } catch (err) {
+        setIsEvaluating(false);
+        setShowReevaluate(false);
+        setReviewError(err.message || "Re-evaluation could not be completed. Please try again.");
+      }
+      return;
+    }
     setTimeout(() => {
-      const targetDiff = reevalDifficulty || selectedDifficulty;
       const result = reEvaluateSubmission(submission.id, targetDiff);
       setIsEvaluating(false);
       setShowReevaluate(false);
@@ -938,7 +994,21 @@ function EvaluationResultPageInner() {
     return "Grade D";
   };
 
-  const approve = () => {
+  const approve = async () => {
+    if (getAuthToken()) {
+      try {
+        await apiRequest(`/api/evaluations/${encodeURIComponent(submission.id)}/approve`, {
+          method: "POST",
+        });
+        await hydrateFromBackend();
+        setApproved(true);
+        setShowApprove(false);
+        setToast("Evaluation approved and saved. Ready for publication.");
+      } catch (err) {
+        setReviewError(err.message || "Failed to approve evaluation.");
+      }
+      return;
+    }
     const teacherProfile = getCurrentTeacher() || { name: "Professor" };
     const result = approveEvaluation(submission.id, teacherProfile.name);
     if (result.error) {

@@ -1,4 +1,5 @@
 import { teacherProfile } from "../data/mockData.js";
+import { apiRequest, setAuthToken } from "../api/client.js";
 
 export const TEACHER_SESSION_KEY = "evalai_teacher_session";
 export const DEMO_TEACHER_EMAIL = "teacher@college.edu";
@@ -20,14 +21,71 @@ const getStorage = () => {
   };
 };
 
+function saveTeacherSession(sessionData, accessToken = null) {
+  try {
+    getStorage().setItem(TEACHER_SESSION_KEY, JSON.stringify(sessionData));
+  } catch (err) {
+    console.error("Failed to save teacher session", err);
+  }
+  if (accessToken) {
+    setAuthToken(accessToken);
+  }
+}
+
+/**
+ * Authenticate teacher against the FastAPI backend (scrypt + signed JWT).
+ */
+export async function loginTeacherAsync(email, password) {
+  try {
+    const res = await apiRequest("/api/auth/teacher/login", {
+      method: "POST",
+      body: JSON.stringify({ email: (email || "").trim(), password: password || "" }),
+    });
+    const sessionData = {
+      ...res.user,
+      id: res.user.id,
+      teacherId: res.user.teacherId || res.user.id,
+      loggedInAt: new Date().toISOString(),
+      backendAuthenticated: true,
+    };
+    saveTeacherSession(sessionData, res.accessToken);
+    return { success: true, teacher: sessionData, accessToken: res.accessToken };
+  } catch (err) {
+    return { success: false, error: err.message || "Authentication failed." };
+  }
+}
+
+/**
+ * Register a new teacher account on the FastAPI backend.
+ */
+export async function registerTeacherAsync({ name, email, password, department, institution }) {
+  try {
+    const res = await apiRequest("/api/auth/teacher/register", {
+      method: "POST",
+      body: JSON.stringify({ name, email, password, department, institution }),
+    });
+    const sessionData = {
+      ...res.user,
+      id: res.user.id,
+      teacherId: res.user.teacherId || res.user.id,
+      loggedInAt: new Date().toISOString(),
+      backendAuthenticated: true,
+    };
+    saveTeacherSession(sessionData, res.accessToken);
+    return { success: true, teacher: sessionData, accessToken: res.accessToken };
+  } catch (err) {
+    return { success: false, error: err.message || "Registration failed." };
+  }
+}
+
 /**
  * Validate teacher login credentials and create session in sessionStorage.
+ * Kept synchronous for existing Node.js regression tests.
  */
 export function loginTeacher(email, password) {
   const normalizedEmail = (email || "").trim().toLowerCase();
   const trimmedPassword = (password || "").trim();
 
-  // Basic validation check
   if (!normalizedEmail || !trimmedPassword) {
     return { success: false, error: "Please enter both email address and password." };
   }
@@ -47,7 +105,6 @@ export function loginTeacher(email, password) {
     ? "teacher-123"
     : `teacher-${normalizedEmail.replace(/[^a-z0-9]/g, "")}`;
 
-  // Create session object
   const sessionData = {
     id: teacherId,
     teacherId: teacherId,
@@ -58,13 +115,7 @@ export function loginTeacher(email, password) {
     loggedInAt: new Date().toISOString(),
   };
 
-
-  try {
-    getStorage().setItem(TEACHER_SESSION_KEY, JSON.stringify(sessionData));
-  } catch (err) {
-    console.error("Failed to save teacher session", err);
-  }
-
+  saveTeacherSession(sessionData);
   return { success: true, teacher: sessionData };
 }
 
@@ -89,7 +140,7 @@ export function isTeacherAuthenticated() {
 }
 
 /**
- * Remove teacher session from sessionStorage.
+ * Remove teacher session and JWT token from sessionStorage.
  */
 export function logoutTeacher() {
   try {
@@ -97,4 +148,9 @@ export function logoutTeacher() {
   } catch (err) {
     console.error("Failed to remove teacher session", err);
   }
+  setAuthToken(null);
+  if (typeof fetch !== "undefined" && typeof window !== "undefined") {
+    apiRequest("/api/auth/logout", { method: "POST" }).catch(() => {});
+  }
 }
+

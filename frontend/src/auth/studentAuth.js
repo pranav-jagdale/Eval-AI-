@@ -1,12 +1,12 @@
 import { calculateGrade, demoAssignment, getAssignmentById, isAssignmentPastDueDate, workflowSubmissions } from "../data/workflowData.js";
+import { apiRequest, setAuthToken } from "../api/client.js";
 
 const STUDENT_SESSION_KEY = "evalai_student_session";
 
-// Demo access password — shared by all mock students until a database is added.
+// Demo access password — used by seeded demo student accounts.
 export const DEMO_STUDENT_PASSWORD = "student123";
 
-// Build the student directory from the existing mock submission data.
-// Every student already present in the project can log in with their roll number.
+// Seeded student directory (mirrors backend/app/seed.py and existing Node tests).
 export const students = [
   { id: "stu-rahul", name: "Rahul Patil", roll: "ET202-041", branch: "ENTC", division: "TE ENTC – A", password: DEMO_STUDENT_PASSWORD },
   { id: "stu-sneha", name: "Sneha Kulkarni", roll: "ET202-089", branch: "ENTC", division: "TE ENTC – A", password: DEMO_STUDENT_PASSWORD },
@@ -18,8 +18,6 @@ export const students = [
   { id: "stu-vikram", name: "Vikram Joshi", roll: "ET202-095", branch: "ENTC", division: "TE ENTC – A", password: DEMO_STUDENT_PASSWORD },
 ];
 
-// Normalize a roll number so formatting differences (e.g. "ET202-041" vs
-// "ET202041") never cause a valid student to be rejected.
 const normalizeRoll = (value) =>
   String(value || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
 
@@ -44,16 +42,73 @@ const getStorage = () => {
   };
 };
 
-// Store the logged-in student's identity in the current frontend session.
+function saveStudentSession(sessionData, accessToken = null) {
+  try {
+    getStorage().setItem(STUDENT_SESSION_KEY, JSON.stringify(sessionData));
+  } catch (e) {}
+  if (accessToken) {
+    setAuthToken(accessToken);
+  }
+}
+
+/**
+ * Authenticate student against the FastAPI backend (scrypt + signed JWT).
+ */
+export async function loginStudentAsync(roll, password) {
+  try {
+    const res = await apiRequest("/api/auth/student/login", {
+      method: "POST",
+      body: JSON.stringify({ roll: (roll || "").trim(), password: password || "" }),
+    });
+    const sessionData = {
+      id: res.user.id,
+      studentId: res.user.id,
+      name: res.user.name,
+      roll: res.user.roll,
+      branch: res.user.branch,
+      division: res.user.division,
+      backendAuthenticated: true,
+    };
+    saveStudentSession(sessionData, res.accessToken);
+    return { success: true, student: sessionData, accessToken: res.accessToken };
+  } catch (err) {
+    return { success: false, error: err.message || "Invalid roll number or password." };
+  }
+}
+
+/**
+ * Register a new student account on the FastAPI backend.
+ */
+export async function registerStudentAsync({ name, roll, password, branch, division, email }) {
+  try {
+    const res = await apiRequest("/api/auth/student/register", {
+      method: "POST",
+      body: JSON.stringify({ name, roll, password, branch, division, email }),
+    });
+    const sessionData = {
+      id: res.user.id,
+      studentId: res.user.id,
+      name: res.user.name,
+      roll: res.user.roll,
+      branch: res.user.branch,
+      division: res.user.division,
+      backendAuthenticated: true,
+    };
+    saveStudentSession(sessionData, res.accessToken);
+    return { success: true, student: sessionData, accessToken: res.accessToken };
+  } catch (err) {
+    return { success: false, error: err.message || "Registration failed." };
+  }
+}
+
+// Synchronous helper preserved for existing Node.js regression tests.
 export const loginStudent = (roll, password) => {
   const student = getStudentByRoll(roll);
   if (!student || password !== DEMO_STUDENT_PASSWORD) {
     return null;
   }
   const sessionData = { id: student.id, name: student.name, roll: student.roll, branch: student.branch, division: student.division };
-  try {
-    getStorage().setItem(STUDENT_SESSION_KEY, JSON.stringify(sessionData));
-  } catch (e) {}
+  saveStudentSession(sessionData);
   return student;
 };
 
@@ -65,6 +120,9 @@ export const getCurrentStudent = () => {
     const found = students.find(
       (student) => student.id === session.id || normalizeRoll(student.roll) === normalizeRoll(session.roll)
     );
+    if (session.backendAuthenticated) {
+      return session;
+    }
     return (
       found || {
         id: session.id || `stu-${normalizeRoll(session.roll)}`,
@@ -83,6 +141,10 @@ export const logoutStudent = () => {
   try {
     getStorage().removeItem(STUDENT_SESSION_KEY);
   } catch (e) {}
+  setAuthToken(null);
+  if (typeof fetch !== "undefined" && typeof window !== "undefined") {
+    apiRequest("/api/auth/logout", { method: "POST" }).catch(() => {});
+  }
 };
 
 import { getStudentSubmission } from "../data/workflowData.js";
